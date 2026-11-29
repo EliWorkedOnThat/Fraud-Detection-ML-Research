@@ -16,11 +16,14 @@ def read_csv():
 #Load data and train (Random Train and Test Split)
 def train_and_load_data(df):
     split = StratifiedShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
-    X = df.drop(columns=["is_fraud", "transaction_id"]) #Drop is_fraud and transaction_id columns as we dont want to learn from the target we want to predict it and avoid overfitting
+    X = df.drop(columns=["is_fraud", "transaction_id" , "customer_id" , "merchant_id" , "device_id"]) #Drop is_fraud and transaction_id columns as we dont want to learn from the target we want to predict it and avoid overfitting
     y = df["is_fraud"]
 
     categorical_cols = ["merchant_category", "channel", "entry_mode", "device_type", "home_country", "ip_country", "txn_country", "cvv_match", "avs_match"]
     X[categorical_cols] = X[categorical_cols].astype("category") #Convert all text columns to category dtype in one go so the model treats them as categories
+
+    X["hour"] = pd.to_datetime(X["timestamp"]).dt.hour #Keep only the hour of day, fraud happens at different hours than legit spending
+    X = X.drop(columns=["timestamp"]) #Drop the raw timestamp so the model cant learn specific dates
 
     for train_index, test_index in split.split(X, y): #Using Stratified Shuffle Split to keep the same percentage of each target class in each split to minimize random selection in train or test splits
         X_train, X_test = X.iloc[train_index], X.iloc[test_index]
