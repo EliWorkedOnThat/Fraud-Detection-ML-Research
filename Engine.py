@@ -37,3 +37,12 @@ def tune_model(X_train, y_train, X_test, y_test):
     clf.fit(X_train, y_train)
     score = clf.score(X_test, y_test)
     return clf, score
+
+#Test run
+if __name__ == "__main__":
+    df = read_csv()
+    X_train, X_test, y_train, y_test = train_and_load_data(df)
+    clf, score = tune_model(X_train, y_train, X_test, y_test)
+    print(f"Accuracy: {score:.4f}")
+    print(metrics.classification_report(y_test, clf.predict(X_test), digits=3)) #Precision and recall per class, more honest than accuracy with only ~5% fraud
+
