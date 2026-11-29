@@ -1,2 +1,4 @@
 Notes.md*
 transactions.csv*
+models/
+__pycache__/

@@ -1,10 +1,16 @@
-#Imports 
+#Imports
 import pandas as pd
 import numpy as np
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.model_selection import train_test_split
 from sklearn import metrics
 from sklearn.model_selection import StratifiedShuffleSplit
+import joblib
+from model_store import save_model, load_model
+
+#Global Variables
+DROP_COLS = ["is_fraud", "transaction_id", "customer_id", "merchant_id", "device_id"] #Target and ID columns the model should not learn from
+CATEGORICAL_COLS = ["merchant_category", "channel", "entry_mode", "device_type", "home_country", "ip_country", "txn_country", "cvv_match", "avs_match"]
 
 #Function to read data from CSV file
 def read_csv():
@@ -13,17 +19,25 @@ def read_csv():
     print(df.shape) #This will tell us some info about our data set number of rows and columns
     return df
 
-#Load data and train (Random Train and Test Split)
-def train_and_load_data(df):
-    split = StratifiedShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
-    X = df.drop(columns=["is_fraud", "transaction_id" , "customer_id" , "merchant_id" , "device_id"]) #Drop is_fraud and transaction_id columns as we dont want to learn from the target we want to predict it and avoid overfitting
-    y = df["is_fraud"]
+#Turn raw transaction rows into model features, used for both training and predicting so they always match
+def prepare_features(df, categories=None):
+    X = df.drop(columns=DROP_COLS, errors="ignore") #errors="ignore" so new rows without is_fraud still work
 
-    categorical_cols = ["merchant_category", "channel", "entry_mode", "device_type", "home_country", "ip_country", "txn_country", "cvv_match", "avs_match"]
-    X[categorical_cols] = X[categorical_cols].astype("category") #Convert all text columns to category dtype in one go so the model treats them as categories
+    for col in CATEGORICAL_COLS:
+        if categories is None:
+            X[col] = X[col].astype("category") #Training: learn the categories from the data
+        else:
+            X[col] = X[col].astype(pd.CategoricalDtype(categories[col])) #Predicting: reuse the saved training categories, unseen values become missing
 
     X["hour"] = pd.to_datetime(X["timestamp"]).dt.hour #Keep only the hour of day, fraud happens at different hours than legit spending
     X = X.drop(columns=["timestamp"]) #Drop the raw timestamp so the model cant learn specific dates
+    return X
+
+#Load data and train (Random Train and Test Split)
+def train_and_load_data(df):
+    split = StratifiedShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
+    X = prepare_features(df)
+    y = df["is_fraud"]
 
     for train_index, test_index in split.split(X, y): #Using Stratified Shuffle Split to keep the same percentage of each target class in each split to minimize random selection in train or test splits
         X_train, X_test = X.iloc[train_index], X.iloc[test_index]
@@ -38,6 +52,12 @@ def tune_model(X_train, y_train, X_test, y_test):
     score = clf.score(X_test, y_test)
     return clf, score
 
+#Fraud probability (0 to 1) for each raw transaction row, using a loaded model bundle
+def predict_fraud(bundle, df):
+    X = prepare_features(df, bundle["categories"])
+    X = X[bundle["feature_columns"]] #Same column order as training
+    return bundle["model"].predict_proba(X)[:, 1] #Column 1 is the probability of fraud
+
 #Test run
 if __name__ == "__main__":
     df = read_csv()
@@ -46,3 +66,11 @@ if __name__ == "__main__":
     print(f"Accuracy: {score:.4f}")
     print(metrics.classification_report(y_test, clf.predict(X_test), digits=3)) #Precision and recall per class, more honest than accuracy with only ~5% fraud
 
+    y_pred = clf.predict(X_test)
+    path = save_model(clf, X_train, metrics={"accuracy": score, "fraud_precision": metrics.precision_score(y_test, y_pred), "fraud_recall": metrics.recall_score(y_test, y_pred)})
+    print(f"Saved model to {path}")
+
+    bundle = load_model() #Load it back to check the saved file works
+    sample = df.groupby("is_fraud").sample(3, random_state=1) #3 legit and 3 fraud raw rows, as a UI would send them
+    for (_, row), prob in zip(sample.iterrows(), predict_fraud(bundle, sample)):
+        print(f"{row['transaction_id']}  fraud probability {prob:.1%}  (actual: {'fraud' if row['is_fraud'] else 'legit'})")
