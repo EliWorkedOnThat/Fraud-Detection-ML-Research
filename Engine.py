@@ -1,0 +1,28 @@
+#Imports 
+import pandas as pd
+import numpy as np
+from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.preprocessing import LabelEncoder
+from sklearn.model_selection import train_test_split
+from sklearn import metrics
+from sklearn.model_selection import StratifiedShuffleSplit
+
+#Function to read data from CSV file
+def read_csv():
+    df = pd.read_csv("transactions.csv") #CSV to read
+    print(df.head(5)) #The classes and 5 rows
+    print(df.shape) #This will tell us some info about our data set number of rows and columns
+
+#Load data and train (Random Train and Test Split)
+def train_and_load_data(df):
+    split = StratifiedShuffleSplit(n_splits=1 , test_size=0.2)
+    X = df.drop("is_fraud", "transaction_id" ,axis=1) #Drop is_fraud and transaction_id columns as we dont want to learn from the target we want to predict it and avoid overfitting
+    y = df["is_fraud"]
+    for train_index , test_index in split.split(X, y): #Using Stratified Shuffle Split to keep the same percentage of each target class in each split to minimize random selection in train or test splits
+        X_train , X_test = X[train_index] , X[test_index]
+        y_train , y_test = y[train_index] , y[test_index]
+
+#Model to use
+def tune_model(X , y):
+    clf = HistGradientBoostingClassifier().fit(X, y)
+    clf.score(X, y)
