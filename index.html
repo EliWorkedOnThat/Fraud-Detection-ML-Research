@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Fraud Detection: Transaction Input</title>
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+    <header>
+        <h1>Fraud Detection: Transaction Input</h1>
+        <p>Enter a card transaction and the model will score how likely it is to be fraud.</p>
+    </header>
+
+    <main>
+        <form id="transaction-form">
+            <div class="toolbar">
+                <label>Model
+                    <!-- No name attribute, so it isn't sent in the transaction body -->
+                    <select id="model">
+                        <option value="hgb">HistGradientBoosting</option>
+                        <option value="rf">Random Forest</option>
+                    </select>
+                </label>
+                <div class="samples">
+                    <button type="button" class="secondary" data-sample="legit">Fill legit example</button>
+                    <button type="button" class="secondary" data-sample="fraud">Fill fraud example</button>
+                </div>
+            </div>
+
+            <fieldset>
+                <legend>Transaction</legend>
+                <label>Time <input type="datetime-local" name="timestamp" required></label>
+                <label>Amount ($) <input type="number" name="amount" min="0.01" step="0.01" required></label>
+                <label>Merchant category
+                    <select name="merchant_category" required>
+                        <option value="grocery">Grocery</option>
+                        <option value="gas">Gas</option>
+                        <option value="restaurant">Restaurant</option>
+                        <option value="retail">Retail</option>
+                        <option value="electronics">Electronics</option>
+                        <option value="travel">Travel</option>
+                        <option value="entertainment">Entertainment</option>
+                        <option value="subscription">Subscription</option>
+                        <option value="pharmacy">Pharmacy</option>
+                        <option value="gift_cards">Gift cards</option>
+                        <option value="jewelry">Jewelry</option>
+                        <option value="atm_withdrawal">ATM withdrawal</option>
+                        <option value="home_improvement">Home improvement</option>
+                    </select>
+                </label>
+                <label>Channel
+                    <select name="channel" required>
+                        <option value="in_store">In store</option>
+                        <option value="online">Online</option>
+                        <option value="atm">ATM</option>
+                    </select>
+                </label>
+                <!-- Options for these two are filled in by JavaScript to match the channel -->
+                <label>Entry mode <select name="entry_mode" required></select></label>
+                <label>Device type <select name="device_type" required></select></label>
+                <label>Transaction country <select name="txn_country" class="countries" required></select></label>
+            </fieldset>
+
+            <fieldset>
+                <legend>Customer</legend>
+                <label>Home country
+                    <select name="home_country" required>
+                        <option>US</option><option>GB</option><option>CA</option>
+                        <option>DE</option><option>FR</option><option>MX</option>
+                    </select>
+                </label>
+                <label>Account age (days) <input type="number" name="account_age_days" min="0" step="1" required></label>
+                <label>Distance from home (km) <input type="number" name="distance_from_home_km" min="0" step="0.1" required></label>
+            </fieldset>
+
+            <fieldset>
+                <legend>Recent activity</legend>
+                <label>Hours since last transaction <input type="number" name="hours_since_last_txn" min="0" step="0.001" placeholder="Blank if first"></label>
+                <label>Transactions in last hour <input type="number" name="txn_count_1h" min="0" step="1" required></label>
+                <label>Transactions in last 24h <input type="number" name="txn_count_24h" min="0" step="1" required></label>
+                <label>Average amount, 30 days ($) <input type="number" name="avg_amount_30d" min="0.01" step="0.01" placeholder="Blank if none"></label>
+                <label>Failed attempts, 24h <input type="number" name="failed_attempts_24h" min="0" step="1" required></label>
+                <label>New merchant?
+                    <select name="is_new_merchant" data-number required>
+                        <option value="0">No</option>
+                        <option value="1">Yes</option>
+                    </select>
+                </label>
+            </fieldset>
+
+            <!-- Disabled unless the channel is online, in store and ATM rows have these blank in the training data -->
+            <fieldset id="online-fields">
+                <legend>Online checks <span class="hint">online only</span></legend>
+                <label>IP country <select name="ip_country" class="countries"></select></label>
+                <label>New device?
+                    <select name="is_new_device" data-number>
+                        <option value="0">No</option>
+                        <option value="1">Yes</option>
+                    </select>
+                </label>
+                <label>CVV match
+                    <select name="cvv_match">
+                        <option value="Y">Yes</option>
+                        <option value="N">No</option>
+                    </select>
+                </label>
+                <label>Address (AVS) match
+                    <select name="avs_match">
+                        <option value="Y">Yes</option>
+                        <option value="N">No</option>
+                    </select>
+                </label>
+            </fieldset>
+
+            <button type="submit" class="primary">Check transaction</button>
+        </form>
+
+        <section id="result" hidden>
+            <div class="verdict"></div>
+            <div class="meter"><div class="meter-fill"></div></div>
+            <p class="details"></p>
+        </section>
+    </main>
+
+    <script>
+        const form = document.getElementById("transaction-form");
+        const result = document.getElementById("result");
+        const onlineFields = document.getElementById("online-fields");
+
+        //Which entry modes and devices are possible for each channel (same as in transactions.csv)
+        const CHANNEL_OPTIONS = {
+            online:   { entry_mode: ["ecommerce"], device_type: ["mobile", "desktop"] },
+            in_store: { entry_mode: ["chip", "contactless", "swipe", "manual"], device_type: ["pos_terminal"] },
+            atm:      { entry_mode: ["chip", "swipe"], device_type: ["atm"] },
+        };
+        const COUNTRIES = ["US", "GB", "CA", "DE", "FR", "ES", "MX", "BR", "JP", "NG", "RO", "RU", "VN"];
+
+        //Example rows to try the model quickly
+        const SAMPLES = {
+            legit: {
+                channel: "in_store", timestamp: "2026-11-20T12:15", amount: 54.20, merchant_category: "grocery",
+                entry_mode: "chip", device_type: "pos_terminal", txn_country: "US", home_country: "US",
+                account_age_days: 1900, distance_from_home_km: 6.5, hours_since_last_txn: 30, txn_count_1h: 0,
+                txn_count_24h: 0, avg_amount_30d: 61.30, failed_attempts_24h: 0, is_new_merchant: 0,
+            },
+            fraud: {
+                channel: "online", timestamp: "2026-11-20T03:12", amount: 480, merchant_category: "gift_cards",
+                entry_mode: "ecommerce", device_type: "desktop", txn_country: "NG", home_country: "US",
+                account_age_days: 1200, distance_from_home_km: 9500, hours_since_last_txn: 0.05, txn_count_1h: 4,
+                txn_count_24h: 4, avg_amount_30d: 45, failed_attempts_24h: 3, is_new_merchant: 1,
+                ip_country: "NG", is_new_device: 1, cvv_match: "N", avs_match: "N",
+            },
+        };
+
+        function setOptions(select, values) {
+            const previous = select.value;
+            select.replaceChildren(...values.map(v => new Option(v.replace("_", " "), v)));
+            if (values.includes(previous)) select.value = previous; //Keep the choice if it's still valid
+        }
+
+        //Update the dependent fields whenever the channel changes
+        function syncChannel() {
+            const channel = form.elements.channel.value;
+            setOptions(form.elements.entry_mode, CHANNEL_OPTIONS[channel].entry_mode);
+            setOptions(form.elements.device_type, CHANNEL_OPTIONS[channel].device_type);
+            onlineFields.disabled = channel !== "online";
+        }
+
+        //Turn the form into the JSON the API's Transaction model expects
+        function readForm() {
+            const data = {};
+            for (const el of form.elements) {
+                if (!el.name) continue;
+                if (el.matches(":disabled") || el.value === "") {
+                    data[el.name] = null; //Blank or not applicable, the model treats it as missing
+                } else if (el.type === "number" || "number" in el.dataset) {
+                    data[el.name] = Number(el.value);
+                } else {
+                    data[el.name] = el.value;
+                }
+            }
+            data.card_present = data.channel === "online" ? 0 : 1; //Derived from the channel, not asked for
+            return data;
+        }
+
+        function fillSample(name) {
+            form.reset();
+            const sample = SAMPLES[name];
+            form.elements.channel.value = sample.channel;
+            syncChannel(); //Before the rest, so entry_mode and device_type have the right options
+            for (const [key, value] of Object.entries(sample)) form.elements[key].value = value;
+        }
+
+        function showResult(res) {
+            const pct = res.fraud_probability * 100;
+            result.className = res.is_fraud ? "fraud" : "legit";
+            result.querySelector(".verdict").textContent =
+                `${res.is_fraud ? "Likely fraud" : "Looks legit"}: ${pct.toFixed(1)}% fraud probability`;
+            result.querySelector(".meter-fill").style.width = `${Math.max(pct, 1)}%`;
+            const recall = res.metrics.fraud_recall;
+            result.querySelector(".details").textContent =
+                `Model: ${res.model.toUpperCase()}, trained ${res.trained_at.replace("T", " ")}` +
+                (recall !== undefined ? `, catches ${(recall * 100).toFixed(0)}% of fraud in testing` : "");
+            result.hidden = false;
+        }
+
+        function showError(message) {
+            result.className = "error";
+            result.querySelector(".verdict").textContent = "Couldn't check the transaction";
+            result.querySelector(".meter-fill").style.width = "0";
+            result.querySelector(".details").textContent = message;
+            result.hidden = false;
+        }
+
+        form.addEventListener("submit", async (event) => {
+            event.preventDefault(); //Send it with fetch instead of reloading the page
+            const button = form.querySelector("button[type=submit]");
+            button.disabled = true;
+            try {
+                const model = document.getElementById("model").value;
+                const response = await fetch(`/submit?model=${model}`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(readForm()),
+                });
+                const body = await response.json();
+                if (!response.ok) {
+                    //422 errors are a list of {loc, msg}, others are a plain string
+                    const detail = Array.isArray(body.detail)
+                        ? body.detail.map(d => `${d.loc.at(-1)}: ${d.msg}`).join("; ")
+                        : body.detail;
+                    showError(detail);
+                } else {
+                    showResult(body);
+                }
+            } catch (err) {
+                showError("Can't reach the API, is uvicorn running?");
+            } finally {
+                button.disabled = false;
+            }
+        });
+
+        document.querySelectorAll(".countries").forEach(select => setOptions(select, COUNTRIES));
+        form.elements.channel.addEventListener("change", syncChannel);
+        document.querySelectorAll("[data-sample]").forEach(b => b.addEventListener("click", () => fillSample(b.dataset.sample)));
+        syncChannel();
+    </script>
+</body>
+</html>
