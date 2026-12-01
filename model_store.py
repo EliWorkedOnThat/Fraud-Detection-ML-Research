@@ -2,12 +2,10 @@
 import warnings
 from datetime import datetime
 from pathlib import Path
-
 import joblib
 import sklearn
 
 MODEL_DIR = Path(__file__).parent / "models" #All saved models live in a models folder next to this file
-
 
 #Save the model plus the info needed to prepare new data the same way as training data
 def save_model(clf, X_train, metrics=None, name="fraud_model"): #name keeps each model type in its own set of files
