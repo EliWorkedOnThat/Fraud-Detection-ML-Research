@@ -134,7 +134,7 @@ customers = []
 for i in range(1, N_CUSTOMERS + 1):
     country = wchoice(HOME_COUNTRIES)
     _, home = random_city(country)
-    created = START - timedelta(days=random.randint(30, 3650))
+    created = START - timedelta(days=random.randint(0, 45) if random.random() < 0.06 else random.randint(30, 3650))  # 6% legit naye accounts
     customers.append({
         "id": f"C{i:04d}", "country": country, "home": home, "created": created,
         "spend": random.lognormvariate(0, 0.4),
@@ -174,6 +174,8 @@ def legit_txn(c, ts, where=None):
     """where = (country, latlon) when the customer is travelling."""
     travelling = where is not None
     country, loc = where if travelling else (c["country"], c["home"])
+    if not travelling and random.random() < 0.07:
+        loc = jitter(loc, 400)  # weekend / work trip: apne mulk mein door ka shehar
     cats = [(k, v[2]) for k, v in CATEGORIES.items()]
     category = wchoice(cats)
     if travelling and random.random() < 0.3:
@@ -184,7 +186,7 @@ def legit_txn(c, ts, where=None):
         category = random.choice(["electronics", "travel", "jewelry", "home_improvement"])
         amt = round(amount_for(category, c["spend"]) * random.uniform(2, 5), 2)
         online = random.random() < 0.5
-    failed = 1 if random.random() < 0.03 else 0
+    failed = random.choices([0, 1, 2, 3], weights=[90, 7, 2, 1])[0]  # kabhi kabhi legit PIN/card galti
     if online:
         if random.random() < 0.06:  # new phone / laptop / browser
             dev = (random.choice(["mobile", "desktop"]), new_device())
@@ -212,7 +214,7 @@ for c in customers:
     if c.get("synthetic"):
         continue
     trip = None
-    if random.random() < 0.10:
+    if random.random() < 0.20:
         t_country = wchoice([p for p in TRAVEL_COUNTRIES if p[0] != c["country"]])
         t_start = START + timedelta(days=random.randint(0, 80))
         trip = (t_start, t_start + timedelta(days=random.randint(3, 10)), random_city(t_country))
@@ -232,6 +234,11 @@ def fraud_ip():
     return random_city(wchoice(FRAUD_IP_COUNTRIES))
 
 
+def near_or_far(c, p_far, near_km):
+    """Fraudster ya to door ke mulk se aata hai, ya victim ke qareeb ki proxy/IP se."""
+    return fraud_ip() if random.random() < p_far else (c["country"], jitter(c["home"], near_km))
+
+
 def fraud_online(c, ts, category, amt, dev, ip, cvv_bad_p, avs_bad_p, failed):
     add(c, ts, category, amt, channel="online", entry_mode="ecommerce", loc=jitter(ip[1], 40),
         loc_country=ip[0], device=dev, ip_country=ip[0],
@@ -242,7 +249,7 @@ def fraud_online(c, ts, category, amt, dev, ip, cvv_bad_p, avs_bad_p, failed):
 
 def card_testing(c, t0):
     dev = (random.choice(["desktop", "mobile"]), new_device())
-    ip = fraud_ip() if random.random() < 0.7 else (c["country"], jitter(c["home"], 300))
+    ip = near_or_far(c, 0.35, 120)
     ts, failed = t0, random.randint(1, 4)
     for _ in range(random.randint(2, 5)):  # tiny probes
         fraud_online(c, ts, random.choice(["entertainment", "subscription", "retail"]),
@@ -258,7 +265,7 @@ def card_testing(c, t0):
 
 def account_takeover(c, t0):
     dev = (random.choice(["desktop", "mobile"]), new_device())
-    ip = fraud_ip() if random.random() < 0.55 else (c["country"], jitter(c["home"], 800))
+    ip = near_or_far(c, 0.30, 150)
     ts = t0
     for _ in range(random.randint(1, 3)):
         cat = wchoice([("electronics", 4), ("gift_cards", 5), ("retail", 2), ("travel", 1)])
@@ -269,7 +276,7 @@ def account_takeover(c, t0):
 
 
 def stolen_card_in_person(c, t0):
-    local = random.random() < 0.55
+    local = random.random() < 0.75
     country, loc = (c["country"], c["home"]) if local else random_city(
         wchoice([p for p in TRAVEL_COUNTRIES + FRAUD_IP_COUNTRIES if p[0] != c["country"]]))
     ts = t0
@@ -290,7 +297,7 @@ def stolen_card_in_person(c, t0):
 
 def cnp_stolen_details(c, t0):
     dev = (random.choice(["desktop", "mobile"]), new_device())
-    ip = fraud_ip() if random.random() < 0.6 else (c["country"], jitter(c["home"], 1500))
+    ip = near_or_far(c, 0.30, 200)
     ts = t0
     for _ in range(random.randint(1, 2)):
         cat = wchoice([("electronics", 3), ("retail", 3), ("travel", 2), ("gift_cards", 2),
