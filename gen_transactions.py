@@ -349,6 +349,7 @@ rows.sort(key=lambda r: r["timestamp"])
 history = defaultdict(list)
 seen_devices = defaultdict(set)
 seen_merchants = defaultdict(set)
+last_loc = {}  # har customer ki pichli transaction ki location
 for c in customers:  # devices registered before the window count as known
     if not c.get("synthetic"):
         seen_devices[c["id"]].add(c["devices"][0][1])
@@ -360,6 +361,13 @@ for n, r in enumerate(rows, 1):
     r["account_age_days"] = max(0, (ts - c["created"]).days)
     r["distance_from_home_km"] = round(haversine(c["home"], r["_loc"]), 1)
     r["hours_since_last_txn"] = round((ts - prior[-1][0]).total_seconds() / 3600, 3) if prior else ""
+    if prior:  # pichli location se ab tak kitni tez raftaar se safar hua (km/h)
+        hrs = max((ts - prior[-1][0]).total_seconds() / 3600, 1 / 60)  # kam az kam 1 minute
+        gap_km = max(haversine(last_loc[c["id"]], r["_loc"]) - 50, 0)  # 50 km tolerance: ek shehar ke andar ki jitter ignore
+        r["travel_speed_kmh"] = round(gap_km / hrs, 1)
+    else:
+        r["travel_speed_kmh"] = ""
+    last_loc[c["id"]] = r["_loc"]
     r["txn_count_1h"] = sum(1 for t, _ in prior if ts - t <= timedelta(hours=1))
     r["txn_count_24h"] = sum(1 for t, _ in prior if ts - t <= timedelta(hours=24))
     last30 = [a for t, a in prior if ts - t <= timedelta(days=30)]
@@ -377,7 +385,7 @@ for n, r in enumerate(rows, 1):
 COLUMNS = ["transaction_id", "timestamp", "customer_id", "account_age_days", "home_country",
            "amount", "merchant_id", "merchant_category", "mcc", "channel", "card_present", "entry_mode",
            "device_type", "device_id", "is_new_device", "ip_country", "txn_country",
-           "distance_from_home_km", "hours_since_last_txn", "txn_count_1h", "txn_count_24h",
+           "distance_from_home_km", "hours_since_last_txn", "travel_speed_kmh", "txn_count_1h", "txn_count_24h",
            "avg_amount_30d", "is_new_merchant", "cvv_match", "avs_match", "failed_attempts_24h",
            "is_fraud"]
 with open(OUT, "w", newline="", encoding="utf-8") as f:
