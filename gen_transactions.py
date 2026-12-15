@@ -8,7 +8,10 @@ from datetime import datetime, timedelta
 
 random.seed(42)
 OUT = sys.argv[1] if len(sys.argv) > 1 else "transactions.csv"
-TARGET_ROWS = 3000
+TARGET_ROWS = 15000
+N_CUSTOMERS = 2000   # kitne normal customers
+N_SYNTHETIC = 10     # fraudster ke banaye naye accounts
+N_VICTIMS = 100      # kitne customers fraud ka shikar hon
 START = datetime(2026, 8, 1)
 END = datetime(2026, 10, 31, 23, 59)
 WINDOW_S = int((END - START).total_seconds())
@@ -112,7 +115,7 @@ def amount_for(category, spend_factor, sigma=0.55):
 
 # ---------------------------------------------------------------- customers
 customers = []
-for i in range(1, 371):
+for i in range(1, N_CUSTOMERS + 1):
     country = wchoice(HOME_COUNTRIES)
     _, home = random_city(country)
     created = START - timedelta(days=random.randint(30, 3650))
@@ -124,11 +127,11 @@ for i in range(1, 371):
         "n_txn": max(2, int(random.lognormvariate(2.0, 0.55))),
     })
 # a handful of brand-new accounts opened during the window purely for fraud
-for j in range(1, 8):
+for j in range(1, N_SYNTHETIC + 1):
     country = wchoice(HOME_COUNTRIES)
     _, home = random_city(country)
     customers.append({
-        "id": f"C{370 + j:04d}", "country": country, "home": home,
+        "id": f"C{N_CUSTOMERS + j:04d}", "country": country, "home": home,
         "created": START + timedelta(seconds=random.randint(0, WINDOW_S - 10 * 86400)),
         "spend": 1.0, "devices": [], "n_txn": 0, "synthetic": True,
     })
@@ -308,7 +311,7 @@ def synthetic_account(c):
 
 patterns = [(card_testing, 10), (account_takeover, 10), (stolen_card_in_person, 9),
             (cnp_stolen_details, 9), (low_and_slow, 5)]
-victims = random.sample([c for c in customers if not c.get("synthetic")], 42)
+victims = random.sample([c for c in customers if not c.get("synthetic")], N_VICTIMS)
 for c in victims:
     day = START + timedelta(days=random.randint(0, (END - START).days))
     wchoice(patterns)(c, time_at_hour(day, FRAUD_HOUR_W))
