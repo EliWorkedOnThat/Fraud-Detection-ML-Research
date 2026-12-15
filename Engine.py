@@ -10,7 +10,7 @@ from model_store import save_model, load_model
 
 #Global Variables
 DROP_COLS = ["is_fraud", "transaction_id", "customer_id", "merchant_id", "device_id"] #Target and ID columns the model should not learn from
-CATEGORICAL_COLS = ["merchant_category", "channel", "entry_mode", "device_type", "home_country", "ip_country", "txn_country", "cvv_match", "avs_match"]
+CATEGORICAL_COLS = ["merchant_category", "mcc", "channel", "entry_mode", "device_type", "home_country", "ip_country", "txn_country", "cvv_match", "avs_match"]
 
 #Function to read data from CSV file
 def read_csv():

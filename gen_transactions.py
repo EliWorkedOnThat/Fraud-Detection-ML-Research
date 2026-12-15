@@ -56,6 +56,22 @@ CATEGORIES = {
     "atm_withdrawal":   (120, 0.00, 5, 7),
     "home_improvement": (120, 0.20, 3, 1),
 }
+# category -> real 4-digit MCC codes (ek category ke andar kai MCC hote hain)
+MCCS = {
+    "grocery": [5411, 5411, 5411, 5499, 5422],
+    "gas": [5541, 5541, 5542],
+    "restaurant": [5812, 5812, 5814, 5813],
+    "retail": [5311, 5651, 5691, 5311, 5399, 5945],
+    "electronics": [5732, 5734, 5045, 5732],
+    "travel": [4511, 4722, 7011, 4112],
+    "entertainment": [7832, 7841, 7993, 5815],
+    "subscription": [5968, 4899, 5815],
+    "pharmacy": [5912, 5912, 8099],
+    "gift_cards": [5947, 5947, 5999],
+    "jewelry": [5944, 5944, 5094],
+    "atm_withdrawal": [6011],
+    "home_improvement": [5200, 5211, 5251],
+}
 LEGIT_HOUR_W = [1, 0.5, 0.3, 0.2, 0.2, 0.5, 1.5, 3, 5, 6, 7, 8, 9, 8, 7, 7, 8, 9, 9, 8, 6, 4, 3, 2]
 FRAUD_HOUR_W = [5, 6, 6, 5, 4, 3, 2, 2, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5]
 
@@ -145,7 +161,7 @@ def add(c, ts, category, amount, *, channel, entry_mode, loc, loc_country, devic
         "_cust": c, "_loc": loc, "_device": device[1] if device else "",
         "timestamp": ts, "customer_id": c["id"], "home_country": c["country"],
         "amount": amount, "merchant_id": merchant(category, merchant_key or loc_country),
-        "merchant_category": category, "channel": channel,
+        "merchant_category": category, "mcc": random.choice(MCCS[category]), "channel": channel,
         "card_present": 0 if channel == "online" else 1, "entry_mode": entry_mode,
         "device_type": device[0] if device else ("atm" if channel == "atm" else "pos_terminal"),
         "device_id": device[1] if device else "", "ip_country": ip_country,
@@ -359,7 +375,7 @@ for n, r in enumerate(rows, 1):
     prior.append((ts, r["amount"]))
 
 COLUMNS = ["transaction_id", "timestamp", "customer_id", "account_age_days", "home_country",
-           "amount", "merchant_id", "merchant_category", "channel", "card_present", "entry_mode",
+           "amount", "merchant_id", "merchant_category", "mcc", "channel", "card_present", "entry_mode",
            "device_type", "device_id", "is_new_device", "ip_country", "txn_country",
            "distance_from_home_km", "hours_since_last_txn", "txn_count_1h", "txn_count_24h",
            "avg_amount_30d", "is_new_merchant", "cvv_match", "avs_match", "failed_attempts_24h",
