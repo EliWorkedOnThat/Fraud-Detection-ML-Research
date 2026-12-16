@@ -12,6 +12,14 @@ from model_store import save_model, load_model
 DROP_COLS = ["is_fraud", "transaction_id", "customer_id", "merchant_id", "device_id"] #Target and ID columns the model should not learn from
 CATEGORICAL_COLS = ["merchant_category", "mcc", "channel", "entry_mode", "device_type", "home_country", "ip_country", "txn_country", "cvv_match", "avs_match"]
 
+#Authorization columns are only known AFTER the bank decides, so a model that scores a purchase before approval must not use them (that would be data leakage)
+POST_AUTH_COLS = ["auth_status", "decline_reason"]
+INCLUDE_POST_AUTH = False #Set True only to experiment with a model that runs after authorization
+if INCLUDE_POST_AUTH:
+    CATEGORICAL_COLS = CATEGORICAL_COLS + POST_AUTH_COLS
+else:
+    DROP_COLS = DROP_COLS + POST_AUTH_COLS
+
 #Function to read data from CSV file
 def read_csv():
     df = pd.read_csv("transactions.csv") #CSV to read

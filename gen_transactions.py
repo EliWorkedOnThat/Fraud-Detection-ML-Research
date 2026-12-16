@@ -352,6 +352,27 @@ elif excess < 0:
     print(f"warning: only {len(rows)} rows generated (< {TARGET_ROWS})")
 
 # ---------------------------------------------------------------- derived / velocity features
+def authorize(r):
+    """Bank ka authorization faisla: (auth_status, decline_reason).
+    Faisla sirf transaction ki dikhne wali cheezon se hota hai (CVV, AVS, amount, door)
+    aur is_fraud label seedha use NAHI hota. Fraud aur legit dono decline ho sakte hain."""
+    cvv_bad, avs_bad = r["cvv_match"] == "N", r["avs_match"] == "N"
+    if cvv_bad and random.random() < 0.6:
+        return "declined", "cvv_mismatch"
+    if avs_bad and random.random() < 0.2:
+        return "declined", "avs_mismatch"
+    if random.random() < (0.05 if r["amount"] > 300 else 0.015):
+        return "declined", "insufficient_funds"
+    risky = r["distance_from_home_km"] > 1000 or r["failed_attempts_24h"] >= 2
+    if random.random() < (0.07 if risky else 0.004):  # bank ka apna fraud rule (false positives bhi hote hain)
+        return "declined", "issuer_risk_decline"
+    if random.random() < 0.006:
+        return "declined", "do_not_honor"
+    if random.random() < 0.003:
+        return "declined", "expired_card"
+    return "approved", ""
+
+
 rows.sort(key=lambda r: r["timestamp"])
 history = defaultdict(list)
 seen_devices = defaultdict(set)
@@ -386,6 +407,7 @@ for n, r in enumerate(rows, 1):
         r["is_new_device"] = ""
     r["is_new_merchant"] = int(r["merchant_id"] not in seen_merchants[c["id"]])
     seen_merchants[c["id"]].add(r["merchant_id"])
+    r["auth_status"], r["decline_reason"] = authorize(r)
     r["timestamp"] = ts.strftime("%Y-%m-%d %H:%M:%S")
     prior.append((ts, r["amount"]))
 
@@ -394,7 +416,7 @@ COLUMNS = ["transaction_id", "timestamp", "customer_id", "account_age_days", "ho
            "device_type", "device_id", "is_new_device", "ip_country", "txn_country",
            "distance_from_home_km", "hours_since_last_txn", "travel_speed_kmh", "txn_count_1h", "txn_count_24h",
            "avg_amount_30d", "is_new_merchant", "cvv_match", "avs_match", "failed_attempts_24h",
-           "is_fraud"]
+           "auth_status", "decline_reason", "is_fraud"]
 with open(OUT, "w", newline="", encoding="utf-8") as f:
     w = csv.DictWriter(f, fieldnames=COLUMNS, extrasaction="ignore")
     w.writeheader()
