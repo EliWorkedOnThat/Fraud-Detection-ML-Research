@@ -9,9 +9,10 @@ from datetime import datetime, timedelta
 random.seed(42)
 OUT = sys.argv[1] if len(sys.argv) > 1 else "transactions.csv"
 TARGET_ROWS = 15000
-N_CUSTOMERS = 2000   # genuine customers
+N_CUSTOMERS = 495    # genuine customers
 N_SYNTHETIC = 10     # accounts opened by fraudsters during the window
-N_VICTIMS = 100      # genuine customers who suffer one fraud attack
+N_VICTIMS = 80       # genuine customers who suffer one fraud attack
+P_BURST = 0.20       # chance that a purchase starts a "shopping session" (1-3 more purchases soon after)
 START = datetime(2026, 8, 1)
 END = datetime(2026, 10, 31, 23, 59)
 WINDOW_S = int((END - START).total_seconds())
@@ -40,7 +41,7 @@ TRAVEL_COUNTRIES = [("US", 20), ("GB", 10), ("FR", 10), ("ES", 8), ("MX", 10), (
 FRAUD_IP_COUNTRIES = [("NG", 15), ("RO", 15), ("RU", 12), ("VN", 10), ("BR", 10), ("US", 10),
                       ("GB", 5), ("DE", 3)]
 
-
+# category: (typical amount, P(online), legit weight, fraud weight)
 CATEGORIES = {
     "grocery":          (60,  0.10, 22, 0),
     "gas":              (45,  0.00, 12, 4),
@@ -140,7 +141,7 @@ for i in range(1, N_CUSTOMERS + 1):
         "spend": random.lognormvariate(0, 0.4),
         "devices": [(random.choice(["mobile", "mobile", "desktop"]), new_device())
                     for _ in range(random.choice([1, 1, 2]))],
-        "n_txn": max(2, int(random.lognormvariate(2.0, 0.55))),
+        "n_txn": max(2, int(random.lognormvariate(2.9, 0.6))),  # median ~18 regular purchases in 3 months, plus session purchases
     })
 # a handful of brand-new accounts opened during the window purely for fraud
 for j in range(1, N_SYNTHETIC + 1):
@@ -170,16 +171,23 @@ def add(c, ts, category, amount, *, channel, entry_mode, loc, loc_country, devic
     })
 
 
-def legit_txn(c, ts, where=None):
-    """where = (country, latlon) when the customer is travelling."""
+def legit_txn(c, ts, where=None, anchor=None):
+    """where = (country, latlon) when the customer is travelling.
+    anchor = (country, latlon) of the first purchase of the same shopping session.
+    Returns the (country, latlon) used, so later purchases of a session can reuse it."""
     travelling = where is not None
-    country, loc = where if travelling else (c["country"], c["home"])
-    if not travelling and random.random() < 0.07:
-        loc = jitter(loc, 400)  # weekend / work trip to a far city inside the home country
+    if anchor is not None:
+        country, loc = anchor  # same place as the rest of the session, so no fake "impossible travel"
+    else:
+        country, loc = where if travelling else (c["country"], c["home"])
+        if not travelling and random.random() < 0.07:
+            loc = jitter(loc, 400)  # weekend / work trip to a far city inside the home country
     cats = [(k, v[2]) for k, v in CATEGORIES.items()]
     category = wchoice(cats)
     if travelling and random.random() < 0.3:
         category = random.choice(["restaurant", "travel", "atm_withdrawal", "retail"])
+    if anchor is not None and random.random() < 0.7:
+        category = random.choice(["restaurant", "gas", "grocery", "retail", "pharmacy", "entertainment"])  # sessions are mostly everyday purchases
     online = random.random() < CATEGORIES[category][1] and not (travelling and random.random() < 0.6)
     amt = amount_for(category, c["spend"])
     if random.random() < 0.015:  # occasional legit big-ticket purchase
@@ -207,6 +215,7 @@ def legit_txn(c, ts, where=None):
         mode = random.choices(["chip", "contactless", "swipe", "manual"], weights=[58, 33, 8, 1])[0]
         add(c, ts, category, amt, channel="in_store", entry_mode=mode, loc=jitter(loc),
             loc_country=country, failed=failed)
+    return country, loc
 
 
 # ---------------------------------------------------------------- legit activity
@@ -222,7 +231,14 @@ for c in customers:
         day = START + timedelta(days=random.randint(0, (END - START).days))
         ts = time_at_hour(day, LEGIT_HOUR_W)
         where = trip[2] if trip and trip[0] <= ts <= trip[1] else None
-        legit_txn(c, ts, where)
+        place = legit_txn(c, ts, where)
+        if random.random() < P_BURST:  # shopping session: a few more purchases soon after, in the same place
+            session_ts = ts
+            for _ in range(random.randint(1, 3)):
+                session_ts += timedelta(minutes=random.randint(3, 90))
+                if session_ts > END:
+                    break
+                legit_txn(c, session_ts, where, place)
     if trip:  # make sure the trip actually has a few transactions in it
         for _ in range(random.randint(2, 5)):
             day = trip[0] + timedelta(days=random.randint(0, (trip[1] - trip[0]).days))
@@ -378,8 +394,8 @@ rows.sort(key=lambda r: r["timestamp"])
 history = defaultdict(list)
 seen_devices = defaultdict(set)
 seen_merchants = defaultdict(set)
-last_loc = {}  
-for c in customers:  
+last_loc = {}  # each customer's previous transaction location
+for c in customers:  # devices registered before the window count as known
     if not c.get("synthetic"):
         seen_devices[c["id"]].add(c["devices"][0][1])
 
