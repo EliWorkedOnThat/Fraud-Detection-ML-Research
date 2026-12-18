@@ -8,9 +8,9 @@ made to overlap more with genuine traffic.
 import pandas as pd
 from sklearn import metrics
 from sklearn.inspection import permutation_importance
-from Engine import train_and_load_data, tune_model
+from Engine import read_csv, train_and_load_data, tune_model
 
-df = pd.read_csv("transactions.csv")
+df = read_csv()  # same dataset Engine.py trains on
 X_train, X_test, y_train, y_test = train_and_load_data(df)
 clf, _ = tune_model(X_train, y_train, X_test, y_test)
 

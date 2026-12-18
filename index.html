@@ -49,6 +49,8 @@
                         <option value="home_improvement">Home improvement</option>
                     </select>
                 </label>
+                <!-- Options filled in by JavaScript to match the merchant category -->
+                <label>Merchant code (MCC) <select name="mcc" data-number required></select></label>
                 <label>Channel
                     <select name="channel" required>
                         <option value="in_store">In store</option>
@@ -77,6 +79,7 @@
             <fieldset>
                 <legend>Recent activity</legend>
                 <label>Hours since last transaction <input type="number" name="hours_since_last_txn" min="0" step="0.001" placeholder="Blank if first"></label>
+                <label>Travel speed from last transaction (km/h) <input type="number" name="travel_speed_kmh" min="0" step="0.1" placeholder="Blank if first"></label>
                 <label>Transactions in last hour <input type="number" name="txn_count_1h" min="0" step="1" required></label>
                 <label>Transactions in last 24h <input type="number" name="txn_count_24h" min="0" step="1" required></label>
                 <label>Average amount, 30 days ($) <input type="number" name="avg_amount_30d" min="0.01" step="0.01" placeholder="Blank if none"></label>
@@ -134,20 +137,36 @@
             in_store: { entry_mode: ["chip", "contactless", "swipe", "manual"], device_type: ["pos_terminal"] },
             atm:      { entry_mode: ["chip", "swipe"], device_type: ["atm"] },
         };
+        //Which merchant category codes belong to each merchant category (same as in gen_transactions.py)
+        const CATEGORY_MCCS = {
+            grocery: { 5411: "Grocery stores", 5499: "Misc food stores", 5422: "Meat provisioners" },
+            gas: { 5541: "Service stations", 5542: "Fuel dispensers" },
+            restaurant: { 5812: "Restaurants", 5814: "Fast food", 5813: "Bars" },
+            retail: { 5311: "Department stores", 5651: "Clothing", 5691: "Clothing stores", 5399: "General merchandise", 5945: "Toys and games" },
+            electronics: { 5732: "Electronics stores", 5734: "Software stores", 5045: "Computers" },
+            travel: { 4511: "Airlines", 4722: "Travel agencies", 7011: "Hotels", 4112: "Railways" },
+            entertainment: { 7832: "Cinemas", 7841: "Video streaming", 7993: "Arcades", 5815: "Digital media" },
+            subscription: { 5968: "Subscriptions", 4899: "Cable and streaming", 5815: "Digital media" },
+            pharmacy: { 5912: "Drug stores", 8099: "Health services" },
+            gift_cards: { 5947: "Gift shops", 5999: "Misc retail" },
+            jewelry: { 5944: "Jewelry stores", 5094: "Precious stones" },
+            atm_withdrawal: { 6011: "ATM cash" },
+            home_improvement: { 5200: "Home supply warehouses", 5211: "Building materials", 5251: "Hardware stores" },
+        };
         const COUNTRIES = ["US", "GB", "CA", "DE", "FR", "ES", "MX", "BR", "JP", "NG", "RO", "RU", "VN"];
 
         //Example rows to try the model quickly
         const SAMPLES = {
             legit: {
-                channel: "in_store", timestamp: "2026-11-20T12:15", amount: 54.20, merchant_category: "grocery",
+                channel: "in_store", timestamp: "2026-11-20T12:15", amount: 54.20, merchant_category: "grocery", mcc: 5411,
                 entry_mode: "chip", device_type: "pos_terminal", txn_country: "US", home_country: "US",
-                account_age_days: 1900, distance_from_home_km: 6.5, hours_since_last_txn: 30, txn_count_1h: 0,
+                account_age_days: 1900, distance_from_home_km: 6.5, hours_since_last_txn: 30, travel_speed_kmh: 0, txn_count_1h: 0,
                 txn_count_24h: 0, avg_amount_30d: 61.30, failed_attempts_24h: 0, is_new_merchant: 0,
             },
             fraud: {
-                channel: "online", timestamp: "2026-11-20T03:12", amount: 480, merchant_category: "gift_cards",
+                channel: "online", timestamp: "2026-11-20T03:12", amount: 480, merchant_category: "gift_cards", mcc: 5947,
                 entry_mode: "ecommerce", device_type: "desktop", txn_country: "NG", home_country: "US",
-                account_age_days: 1200, distance_from_home_km: 9500, hours_since_last_txn: 0.05, txn_count_1h: 4,
+                account_age_days: 1200, distance_from_home_km: 9500, hours_since_last_txn: 0.05, travel_speed_kmh: 189000, txn_count_1h: 4,
                 txn_count_24h: 4, avg_amount_30d: 45, failed_attempts_24h: 3, is_new_merchant: 1,
                 ip_country: "NG", is_new_device: 1, cvv_match: "N", avs_match: "N",
             },
@@ -165,6 +184,13 @@
             setOptions(form.elements.entry_mode, CHANNEL_OPTIONS[channel].entry_mode);
             setOptions(form.elements.device_type, CHANNEL_OPTIONS[channel].device_type);
             onlineFields.disabled = channel !== "online";
+        }
+
+        //Update the MCC choices whenever the merchant category changes
+        function syncCategory() {
+            const select = form.elements.mcc;
+            const codes = CATEGORY_MCCS[form.elements.merchant_category.value];
+            select.replaceChildren(...Object.entries(codes).map(([code, name]) => new Option(`${code} ${name}`, code)));
         }
 
         //Turn the form into the JSON the API's Transaction model expects
@@ -188,7 +214,9 @@
             form.reset();
             const sample = SAMPLES[name];
             form.elements.channel.value = sample.channel;
-            syncChannel(); //Before the rest, so entry_mode and device_type have the right options
+            form.elements.merchant_category.value = sample.merchant_category;
+            syncChannel(); //Before the rest, so entry_mode, device_type and mcc have the right options
+            syncCategory();
             for (const [key, value] of Object.entries(sample)) form.elements[key].value = value;
         }
 
@@ -243,8 +271,10 @@
 
         document.querySelectorAll(".countries").forEach(select => setOptions(select, COUNTRIES));
         form.elements.channel.addEventListener("change", syncChannel);
+        form.elements.merchant_category.addEventListener("change", syncCategory);
         document.querySelectorAll("[data-sample]").forEach(b => b.addEventListener("click", () => fillSample(b.dataset.sample)));
         syncChannel();
+        syncCategory();
     </script>
 </body>
 </html>

@@ -6,6 +6,7 @@ from sklearn.model_selection import train_test_split
 from sklearn import metrics
 from sklearn.model_selection import StratifiedShuffleSplit
 import joblib
+from pathlib import Path
 from model_store import save_model, load_model
 
 #Global Variables
@@ -20,9 +21,12 @@ if INCLUDE_POST_AUTH:
 else:
     DROP_COLS = DROP_COLS + POST_AUTH_COLS
 
+#Dataset committed to the repo (regenerate it with: python gen_transactions.py data/synthetic_transactions_v2.csv)
+DATA_PATH = Path(__file__).parent / "data" / "synthetic_transactions_v2.csv"
+
 #Function to read data from CSV file
-def read_csv():
-    df = pd.read_csv("transactions.csv") #CSV to read
+def read_csv(path=DATA_PATH):
+    df = pd.read_csv(path) #CSV to read
     print(df.head(5)) #The classes and 5 rows
     print(df.shape) #This will tell us some info about our data set number of rows and columns
     return df
@@ -33,8 +37,11 @@ def prepare_features(df, categories=None):
 
     for col in CATEGORICAL_COLS:
         if categories is None:
-            X[col] = X[col].astype("category") #Training: learn the categories from the data
-        else:
+            if col in X: #Older CSVs lack newer columns like mcc, the model just trains without them
+                X[col] = X[col].astype("category") #Training: learn the categories from the data
+        elif col in categories: #Skip columns the saved model was never trained on
+            if col not in X:
+                X[col] = np.nan #Rows without this column (older data or requests) count it as missing
             X[col] = X[col].astype(pd.CategoricalDtype(categories[col])) #Predicting: reuse the saved training categories, unseen values become missing
 
     X["hour"] = pd.to_datetime(X["timestamp"]).dt.hour #Keep only the hour of day, fraud happens at different hours than legit spending
@@ -63,7 +70,7 @@ def tune_model(X_train, y_train, X_test, y_test):
 #Fraud probability (0 to 1) for each raw transaction row, using a loaded model bundle
 def predict_fraud(bundle, df):
     X = prepare_features(df, bundle["categories"])
-    X = X[bundle["feature_columns"]] #Same column order as training
+    X = X.reindex(columns=bundle["feature_columns"]) #Same column order as training, any column the rows lack becomes missing
     return bundle["model"].predict_proba(X)[:, 1] #Column 1 is the probability of fraud
 
 #Test run
@@ -72,7 +79,7 @@ if __name__ == "__main__":
     X_train, X_test, y_train, y_test = train_and_load_data(df)
     clf, score = tune_model(X_train, y_train, X_test, y_test)
     print(f"Accuracy: {score:.4f}")
-    print(metrics.classification_report(y_test, clf.predict(X_test), digits=3)) #Precision and recall per class, more honest than accuracy with only ~5% fraud
+    print(metrics.classification_report(y_test, clf.predict(X_test), digits=3)) #Precision and recall per class, more honest than accuracy with only ~2% fraud
 
     y_pred = clf.predict(X_test)
     path = save_model(clf, X_train, metrics={"accuracy": score, "fraud_precision": metrics.precision_score(y_test, y_pred), "fraud_recall": metrics.recall_score(y_test, y_pred)})

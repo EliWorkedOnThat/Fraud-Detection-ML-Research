@@ -2,8 +2,8 @@ import pandas as pd
 import sys
 from pathlib import Path
 
-# Read the CSV file name from the command line (default: test_transactions.csv)
-file_path = sys.argv[1] if len(sys.argv) > 1 else "test_transactions.csv"
+# Read the CSV file name from the command line (default: the dataset committed to the repo)
+file_path = sys.argv[1] if len(sys.argv) > 1 else str(Path(__file__).parent / "data" / "synthetic_transactions_v2.csv")
 
 if not Path(file_path).is_file():
     print(f"Error: Dataset file not found: {file_path}")

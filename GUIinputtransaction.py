@@ -21,7 +21,7 @@ for key, name, predict in [("hgb", "fraud_model", Engine.predict_fraud), ("rf", 
         print(f"No saved {name} model, run its Engine script to use it")
 
 #Columns that can be blank (in store purchases have no IP/CVV, first purchases have no history), pandas needs them as floats so blanks become NaN
-NULLABLE_NUMBER_COLS = ["is_new_device", "hours_since_last_txn", "avg_amount_30d"]
+NULLABLE_NUMBER_COLS = ["is_new_device", "hours_since_last_txn", "travel_speed_kmh", "avg_amount_30d"]
 
 #One transaction as the HTML form sends it, same columns as transactions.csv minus the IDs and is_fraud
 #Pydantic rejects anything that doesn't fit with a 422 error before it reaches the model
@@ -32,6 +32,7 @@ class Transaction(BaseModel):
     amount: float = Field(gt=0)
     merchant_category: Literal["atm_withdrawal", "electronics", "entertainment", "gas", "gift_cards", "grocery",
                                "home_improvement", "jewelry", "pharmacy", "restaurant", "retail", "subscription", "travel"]
+    mcc: int | None = Field(default=None, ge=0, le=9999) #4 digit merchant category code, None if unknown
     channel: Literal["online", "in_store", "atm"]
     card_present: Literal[0, 1]
     entry_mode: Literal["chip", "contactless", "ecommerce", "manual", "swipe"]
@@ -41,6 +42,7 @@ class Transaction(BaseModel):
     txn_country: str = Field(min_length=2, max_length=2)
     distance_from_home_km: float = Field(ge=0)
     hours_since_last_txn: float | None = Field(default=None, ge=0) #None for a customer's first transaction
+    travel_speed_kmh: float | None = Field(default=None, ge=0) #Speed needed to get here from the last transaction, None for the first one
     txn_count_1h: int = Field(ge=0)
     txn_count_24h: int = Field(ge=0)
     avg_amount_30d: float | None = Field(default=None, gt=0) #None if nothing was spent in the last 30 days

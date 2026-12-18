@@ -30,7 +30,7 @@ def tune_model(X_train, y_train, X_test, y_test):
 #Fraud probability (0 to 1) for each raw transaction row, using a loaded model bundle
 def predict_fraud(bundle, df):
     X = prepare_features(df, bundle["categories"])
-    X = X[bundle["feature_columns"]] #Same column order as training
+    X = X.reindex(columns=bundle["feature_columns"]) #Same column order as training, any column the rows lack becomes missing
     return bundle["model"].predict_proba(encode_categories(X))[:, 1] #Column 1 is the probability of fraud
 
 #Test run
@@ -42,7 +42,7 @@ if __name__ == "__main__":
 
     y_pred = clf.predict(encode_categories(X_test))
     y_prob = clf.predict_proba(encode_categories(X_test))[:, 1]
-    print(metrics.classification_report(y_test, y_pred, digits=3)) #Precision and recall per class, more honest than accuracy with only ~5% fraud
+    print(metrics.classification_report(y_test, y_pred, digits=3)) #Precision and recall per class, more honest than accuracy with only ~2% fraud
     print(f"PR-AUC: {metrics.average_precision_score(y_test, y_prob):.4f}") #How well fraud is ranked above legit, doesn't depend on the 50% cutoff
 
     #Which features the forest leaned on most
