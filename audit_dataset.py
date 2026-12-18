@@ -1,9 +1,8 @@
-
 import pandas as pd
 import sys
 from pathlib import Path
 
-# CSV filename command line se lena
+# Read the CSV file name from the command line (default: test_transactions.csv)
 file_path = sys.argv[1] if len(sys.argv) > 1 else "test_transactions.csv"
 
 if not Path(file_path).is_file():
@@ -129,4 +128,3 @@ channel_stats["fraud_rate"] *= 100
 print(channel_stats.round(2))
 
 print("\n===== AUDIT COMPLETE =====")
-

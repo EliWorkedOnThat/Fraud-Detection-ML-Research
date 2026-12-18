@@ -1,8 +1,9 @@
-"""Kaunsa feature fraud pakadne mein sabse zyada madad karta hai? (permutation importance)
+"""Which features help the model catch fraud the most? (permutation importance)
 
-Idea: ek feature ke values ko random shuffle karo. Agar model ka score bohat gir jaye
-to model us feature par bohat nirbhar hai. Agar 1-2 features hi sab kuch bata rahe hain,
-to dataset "too easy" hai aur un patterns ko legit data se overlap karwana chahiye.
+Idea: randomly shuffle one feature's values and see how much the model's score drops.
+A big drop means the model depends on that feature. If only one or two features
+explain almost everything, the dataset is "too easy" and those patterns should be
+made to overlap more with genuine traffic.
 """
 import pandas as pd
 from sklearn import metrics
@@ -22,7 +23,7 @@ result = permutation_importance(
 )
 table = pd.DataFrame({
     "feature": X_test.columns,
-    "score_drop": result.importances_mean.round(4),   # shuffle karne par PR-AUC kitna gira
+    "score_drop": result.importances_mean.round(4),   # PR-AUC lost when this feature is shuffled
 }).sort_values("score_drop", ascending=False)
-print("Feature importance (bara drop = model us par zyada nirbhar):")
+print("Feature importance (bigger drop = the model depends on it more):")
 print(table.to_string(index=False))

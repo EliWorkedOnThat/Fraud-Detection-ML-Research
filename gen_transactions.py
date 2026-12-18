@@ -9,9 +9,9 @@ from datetime import datetime, timedelta
 random.seed(42)
 OUT = sys.argv[1] if len(sys.argv) > 1 else "transactions.csv"
 TARGET_ROWS = 15000
-N_CUSTOMERS = 2000   # kitne normal customers
-N_SYNTHETIC = 10     # fraudster ke banaye naye accounts
-N_VICTIMS = 100      # kitne customers fraud ka shikar hon
+N_CUSTOMERS = 2000   # genuine customers
+N_SYNTHETIC = 10     # accounts opened by fraudsters during the window
+N_VICTIMS = 100      # genuine customers who suffer one fraud attack
 START = datetime(2026, 8, 1)
 END = datetime(2026, 10, 31, 23, 59)
 WINDOW_S = int((END - START).total_seconds())
@@ -40,7 +40,7 @@ TRAVEL_COUNTRIES = [("US", 20), ("GB", 10), ("FR", 10), ("ES", 8), ("MX", 10), (
 FRAUD_IP_COUNTRIES = [("NG", 15), ("RO", 15), ("RU", 12), ("VN", 10), ("BR", 10), ("US", 10),
                       ("GB", 5), ("DE", 3)]
 
-# category: (typical amount, P(online), legit weight, fraud weight)
+
 CATEGORIES = {
     "grocery":          (60,  0.10, 22, 0),
     "gas":              (45,  0.00, 12, 4),
@@ -56,7 +56,7 @@ CATEGORIES = {
     "atm_withdrawal":   (120, 0.00, 5, 7),
     "home_improvement": (120, 0.20, 3, 1),
 }
-# category -> real 4-digit MCC codes (ek category ke andar kai MCC hote hain)
+# category -> real 4-digit MCC codes (each category has several MCCs; a repeated code is more likely to be picked)
 MCCS = {
     "grocery": [5411, 5411, 5411, 5499, 5422],
     "gas": [5541, 5541, 5542],
@@ -134,7 +134,7 @@ customers = []
 for i in range(1, N_CUSTOMERS + 1):
     country = wchoice(HOME_COUNTRIES)
     _, home = random_city(country)
-    created = START - timedelta(days=random.randint(0, 45) if random.random() < 0.06 else random.randint(30, 3650))  # 6% legit naye accounts
+    created = START - timedelta(days=random.randint(0, 45) if random.random() < 0.06 else random.randint(30, 3650))  # 6% of genuine customers have a brand-new account
     customers.append({
         "id": f"C{i:04d}", "country": country, "home": home, "created": created,
         "spend": random.lognormvariate(0, 0.4),
@@ -175,7 +175,7 @@ def legit_txn(c, ts, where=None):
     travelling = where is not None
     country, loc = where if travelling else (c["country"], c["home"])
     if not travelling and random.random() < 0.07:
-        loc = jitter(loc, 400)  # weekend / work trip: apne mulk mein door ka shehar
+        loc = jitter(loc, 400)  # weekend / work trip to a far city inside the home country
     cats = [(k, v[2]) for k, v in CATEGORIES.items()]
     category = wchoice(cats)
     if travelling and random.random() < 0.3:
@@ -186,7 +186,7 @@ def legit_txn(c, ts, where=None):
         category = random.choice(["electronics", "travel", "jewelry", "home_improvement"])
         amt = round(amount_for(category, c["spend"]) * random.uniform(2, 5), 2)
         online = random.random() < 0.5
-    failed = random.choices([0, 1, 2, 3], weights=[90, 7, 2, 1])[0]  # kabhi kabhi legit PIN/card galti
+    failed = random.choices([0, 1, 2, 3], weights=[90, 7, 2, 1])[0]  # occasional genuine PIN / card typo
     if online:
         if random.random() < 0.06:  # new phone / laptop / browser
             dev = (random.choice(["mobile", "desktop"]), new_device())
@@ -235,7 +235,7 @@ def fraud_ip():
 
 
 def near_or_far(c, p_far, near_km):
-    """Fraudster ya to door ke mulk se aata hai, ya victim ke qareeb ki proxy/IP se."""
+    """Fraudster connects from a far country, or from a proxy/IP near the victim."""
     return fraud_ip() if random.random() < p_far else (c["country"], jitter(c["home"], near_km))
 
 
@@ -353,9 +353,10 @@ elif excess < 0:
 
 # ---------------------------------------------------------------- derived / velocity features
 def authorize(r):
-    """Bank ka authorization faisla: (auth_status, decline_reason).
-    Faisla sirf transaction ki dikhne wali cheezon se hota hai (CVV, AVS, amount, door)
-    aur is_fraud label seedha use NAHI hota. Fraud aur legit dono decline ho sakte hain."""
+    """Simulated bank decision: returns (auth_status, decline_reason).
+    The decision uses only signals the bank can see (CVV, AVS, amount, distance)
+    and never the is_fraud label, so declines do not leak the answer.
+    Both genuine and fraudulent purchases can be declined."""
     cvv_bad, avs_bad = r["cvv_match"] == "N", r["avs_match"] == "N"
     if cvv_bad and random.random() < 0.6:
         return "declined", "cvv_mismatch"
@@ -364,7 +365,7 @@ def authorize(r):
     if random.random() < (0.05 if r["amount"] > 300 else 0.015):
         return "declined", "insufficient_funds"
     risky = r["distance_from_home_km"] > 1000 or r["failed_attempts_24h"] >= 2
-    if random.random() < (0.07 if risky else 0.004):  # bank ka apna fraud rule (false positives bhi hote hain)
+    if random.random() < (0.07 if risky else 0.004):  # the bank's own fraud rule (it also has false positives)
         return "declined", "issuer_risk_decline"
     if random.random() < 0.006:
         return "declined", "do_not_honor"
@@ -377,8 +378,8 @@ rows.sort(key=lambda r: r["timestamp"])
 history = defaultdict(list)
 seen_devices = defaultdict(set)
 seen_merchants = defaultdict(set)
-last_loc = {}  # har customer ki pichli transaction ki location
-for c in customers:  # devices registered before the window count as known
+last_loc = {}  
+for c in customers:  
     if not c.get("synthetic"):
         seen_devices[c["id"]].add(c["devices"][0][1])
 
@@ -389,9 +390,9 @@ for n, r in enumerate(rows, 1):
     r["account_age_days"] = max(0, (ts - c["created"]).days)
     r["distance_from_home_km"] = round(haversine(c["home"], r["_loc"]), 1)
     r["hours_since_last_txn"] = round((ts - prior[-1][0]).total_seconds() / 3600, 3) if prior else ""
-    if prior:  # pichli location se ab tak kitni tez raftaar se safar hua (km/h)
-        hrs = max((ts - prior[-1][0]).total_seconds() / 3600, 1 / 60)  # kam az kam 1 minute
-        gap_km = max(haversine(last_loc[c["id"]], r["_loc"]) - 50, 0)  # 50 km tolerance: ek shehar ke andar ki jitter ignore
+    if prior:  # speed needed to get from the previous location to this one (km/h)
+        hrs = max((ts - prior[-1][0]).total_seconds() / 3600, 1 / 60)  # at least 1 minute, avoids dividing by ~0
+        gap_km = max(haversine(last_loc[c["id"]], r["_loc"]) - 50, 0)  # 50 km tolerance: ignore jitter inside one city
         r["travel_speed_kmh"] = round(gap_km / hrs, 1)
     else:
         r["travel_speed_kmh"] = ""
