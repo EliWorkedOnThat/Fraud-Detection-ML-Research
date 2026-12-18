@@ -10,7 +10,15 @@ from model_store import save_model, load_model
 
 #Global Variables
 DROP_COLS = ["is_fraud", "transaction_id", "customer_id", "merchant_id", "device_id"] #Target and ID columns the model should not learn from
-CATEGORICAL_COLS = ["merchant_category", "channel", "entry_mode", "device_type", "home_country", "ip_country", "txn_country", "cvv_match", "avs_match"]
+CATEGORICAL_COLS = ["merchant_category", "mcc", "channel", "entry_mode", "device_type", "home_country", "ip_country", "txn_country", "cvv_match", "avs_match"]
+
+#Authorization columns are only known AFTER the bank decides, so a model that scores a purchase before approval must not use them (that would be data leakage)
+POST_AUTH_COLS = ["auth_status", "decline_reason"]
+INCLUDE_POST_AUTH = False #Set True only to experiment with a model that runs after authorization
+if INCLUDE_POST_AUTH:
+    CATEGORICAL_COLS = CATEGORICAL_COLS + POST_AUTH_COLS
+else:
+    DROP_COLS = DROP_COLS + POST_AUTH_COLS
 
 #Function to read data from CSV file
 def read_csv():
@@ -47,7 +55,7 @@ def train_and_load_data(df):
 
 #Model to use
 def tune_model(X_train, y_train, X_test, y_test):
-    clf = HistGradientBoostingClassifier(categorical_features= "from_dtype")
+    clf = HistGradientBoostingClassifier(categorical_features= "from_dtype", random_state=42) #random_state makes every run give the same result
     clf.fit(X_train, y_train)
     score = clf.score(X_test, y_test)
     return clf, score

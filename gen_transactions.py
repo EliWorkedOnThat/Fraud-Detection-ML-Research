@@ -8,7 +8,11 @@ from datetime import datetime, timedelta
 
 random.seed(42)
 OUT = sys.argv[1] if len(sys.argv) > 1 else "transactions.csv"
-TARGET_ROWS = 3000
+TARGET_ROWS = 15000
+N_CUSTOMERS = 495    # genuine customers
+N_SYNTHETIC = 10     # accounts opened by fraudsters during the window
+N_VICTIMS = 80       # genuine customers who suffer one fraud attack
+P_BURST = 0.20       # chance that a purchase starts a "shopping session" (1-3 more purchases soon after)
 START = datetime(2026, 8, 1)
 END = datetime(2026, 10, 31, 23, 59)
 WINDOW_S = int((END - START).total_seconds())
@@ -52,6 +56,22 @@ CATEGORIES = {
     "jewelry":          (400, 0.30, 0.5, 8),
     "atm_withdrawal":   (120, 0.00, 5, 7),
     "home_improvement": (120, 0.20, 3, 1),
+}
+# category -> real 4-digit MCC codes (each category has several MCCs; a repeated code is more likely to be picked)
+MCCS = {
+    "grocery": [5411, 5411, 5411, 5499, 5422],
+    "gas": [5541, 5541, 5542],
+    "restaurant": [5812, 5812, 5814, 5813],
+    "retail": [5311, 5651, 5691, 5311, 5399, 5945],
+    "electronics": [5732, 5734, 5045, 5732],
+    "travel": [4511, 4722, 7011, 4112],
+    "entertainment": [7832, 7841, 7993, 5815],
+    "subscription": [5968, 4899, 5815],
+    "pharmacy": [5912, 5912, 8099],
+    "gift_cards": [5947, 5947, 5999],
+    "jewelry": [5944, 5944, 5094],
+    "atm_withdrawal": [6011],
+    "home_improvement": [5200, 5211, 5251],
 }
 LEGIT_HOUR_W = [1, 0.5, 0.3, 0.2, 0.2, 0.5, 1.5, 3, 5, 6, 7, 8, 9, 8, 7, 7, 8, 9, 9, 8, 6, 4, 3, 2]
 FRAUD_HOUR_W = [5, 6, 6, 5, 4, 3, 2, 2, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5]
@@ -112,23 +132,23 @@ def amount_for(category, spend_factor, sigma=0.55):
 
 # ---------------------------------------------------------------- customers
 customers = []
-for i in range(1, 371):
+for i in range(1, N_CUSTOMERS + 1):
     country = wchoice(HOME_COUNTRIES)
     _, home = random_city(country)
-    created = START - timedelta(days=random.randint(30, 3650))
+    created = START - timedelta(days=random.randint(0, 45) if random.random() < 0.06 else random.randint(30, 3650))  # 6% of genuine customers have a brand-new account
     customers.append({
         "id": f"C{i:04d}", "country": country, "home": home, "created": created,
         "spend": random.lognormvariate(0, 0.4),
         "devices": [(random.choice(["mobile", "mobile", "desktop"]), new_device())
                     for _ in range(random.choice([1, 1, 2]))],
-        "n_txn": max(2, int(random.lognormvariate(2.0, 0.55))),
+        "n_txn": max(2, int(random.lognormvariate(2.9, 0.6))),  # median ~18 regular purchases in 3 months, plus session purchases
     })
 # a handful of brand-new accounts opened during the window purely for fraud
-for j in range(1, 8):
+for j in range(1, N_SYNTHETIC + 1):
     country = wchoice(HOME_COUNTRIES)
     _, home = random_city(country)
     customers.append({
-        "id": f"C{370 + j:04d}", "country": country, "home": home,
+        "id": f"C{N_CUSTOMERS + j:04d}", "country": country, "home": home,
         "created": START + timedelta(seconds=random.randint(0, WINDOW_S - 10 * 86400)),
         "spend": 1.0, "devices": [], "n_txn": 0, "synthetic": True,
     })
@@ -142,7 +162,7 @@ def add(c, ts, category, amount, *, channel, entry_mode, loc, loc_country, devic
         "_cust": c, "_loc": loc, "_device": device[1] if device else "",
         "timestamp": ts, "customer_id": c["id"], "home_country": c["country"],
         "amount": amount, "merchant_id": merchant(category, merchant_key or loc_country),
-        "merchant_category": category, "channel": channel,
+        "merchant_category": category, "mcc": random.choice(MCCS[category]), "channel": channel,
         "card_present": 0 if channel == "online" else 1, "entry_mode": entry_mode,
         "device_type": device[0] if device else ("atm" if channel == "atm" else "pos_terminal"),
         "device_id": device[1] if device else "", "ip_country": ip_country,
@@ -151,21 +171,30 @@ def add(c, ts, category, amount, *, channel, entry_mode, loc, loc_country, devic
     })
 
 
-def legit_txn(c, ts, where=None):
-    """where = (country, latlon) when the customer is travelling."""
+def legit_txn(c, ts, where=None, anchor=None):
+    """where = (country, latlon) when the customer is travelling.
+    anchor = (country, latlon) of the first purchase of the same shopping session.
+    Returns the (country, latlon) used, so later purchases of a session can reuse it."""
     travelling = where is not None
-    country, loc = where if travelling else (c["country"], c["home"])
+    if anchor is not None:
+        country, loc = anchor  # same place as the rest of the session, so no fake "impossible travel"
+    else:
+        country, loc = where if travelling else (c["country"], c["home"])
+        if not travelling and random.random() < 0.07:
+            loc = jitter(loc, 400)  # weekend / work trip to a far city inside the home country
     cats = [(k, v[2]) for k, v in CATEGORIES.items()]
     category = wchoice(cats)
     if travelling and random.random() < 0.3:
         category = random.choice(["restaurant", "travel", "atm_withdrawal", "retail"])
+    if anchor is not None and random.random() < 0.7:
+        category = random.choice(["restaurant", "gas", "grocery", "retail", "pharmacy", "entertainment"])  # sessions are mostly everyday purchases
     online = random.random() < CATEGORIES[category][1] and not (travelling and random.random() < 0.6)
     amt = amount_for(category, c["spend"])
     if random.random() < 0.015:  # occasional legit big-ticket purchase
         category = random.choice(["electronics", "travel", "jewelry", "home_improvement"])
         amt = round(amount_for(category, c["spend"]) * random.uniform(2, 5), 2)
         online = random.random() < 0.5
-    failed = 1 if random.random() < 0.03 else 0
+    failed = random.choices([0, 1, 2, 3], weights=[90, 7, 2, 1])[0]  # occasional genuine PIN / card typo
     if online:
         if random.random() < 0.06:  # new phone / laptop / browser
             dev = (random.choice(["mobile", "desktop"]), new_device())
@@ -186,6 +215,7 @@ def legit_txn(c, ts, where=None):
         mode = random.choices(["chip", "contactless", "swipe", "manual"], weights=[58, 33, 8, 1])[0]
         add(c, ts, category, amt, channel="in_store", entry_mode=mode, loc=jitter(loc),
             loc_country=country, failed=failed)
+    return country, loc
 
 
 # ---------------------------------------------------------------- legit activity
@@ -193,7 +223,7 @@ for c in customers:
     if c.get("synthetic"):
         continue
     trip = None
-    if random.random() < 0.10:
+    if random.random() < 0.20:
         t_country = wchoice([p for p in TRAVEL_COUNTRIES if p[0] != c["country"]])
         t_start = START + timedelta(days=random.randint(0, 80))
         trip = (t_start, t_start + timedelta(days=random.randint(3, 10)), random_city(t_country))
@@ -201,7 +231,14 @@ for c in customers:
         day = START + timedelta(days=random.randint(0, (END - START).days))
         ts = time_at_hour(day, LEGIT_HOUR_W)
         where = trip[2] if trip and trip[0] <= ts <= trip[1] else None
-        legit_txn(c, ts, where)
+        place = legit_txn(c, ts, where)
+        if random.random() < P_BURST:  # shopping session: a few more purchases soon after, in the same place
+            session_ts = ts
+            for _ in range(random.randint(1, 3)):
+                session_ts += timedelta(minutes=random.randint(3, 90))
+                if session_ts > END:
+                    break
+                legit_txn(c, session_ts, where, place)
     if trip:  # make sure the trip actually has a few transactions in it
         for _ in range(random.randint(2, 5)):
             day = trip[0] + timedelta(days=random.randint(0, (trip[1] - trip[0]).days))
@@ -211,6 +248,11 @@ for c in customers:
 # ---------------------------------------------------------------- fraud patterns
 def fraud_ip():
     return random_city(wchoice(FRAUD_IP_COUNTRIES))
+
+
+def near_or_far(c, p_far, near_km):
+    """Fraudster connects from a far country, or from a proxy/IP near the victim."""
+    return fraud_ip() if random.random() < p_far else (c["country"], jitter(c["home"], near_km))
 
 
 def fraud_online(c, ts, category, amt, dev, ip, cvv_bad_p, avs_bad_p, failed):
@@ -223,7 +265,7 @@ def fraud_online(c, ts, category, amt, dev, ip, cvv_bad_p, avs_bad_p, failed):
 
 def card_testing(c, t0):
     dev = (random.choice(["desktop", "mobile"]), new_device())
-    ip = fraud_ip() if random.random() < 0.7 else (c["country"], jitter(c["home"], 300))
+    ip = near_or_far(c, 0.35, 120)
     ts, failed = t0, random.randint(1, 4)
     for _ in range(random.randint(2, 5)):  # tiny probes
         fraud_online(c, ts, random.choice(["entertainment", "subscription", "retail"]),
@@ -239,7 +281,7 @@ def card_testing(c, t0):
 
 def account_takeover(c, t0):
     dev = (random.choice(["desktop", "mobile"]), new_device())
-    ip = fraud_ip() if random.random() < 0.55 else (c["country"], jitter(c["home"], 800))
+    ip = near_or_far(c, 0.30, 150)
     ts = t0
     for _ in range(random.randint(1, 3)):
         cat = wchoice([("electronics", 4), ("gift_cards", 5), ("retail", 2), ("travel", 1)])
@@ -250,7 +292,7 @@ def account_takeover(c, t0):
 
 
 def stolen_card_in_person(c, t0):
-    local = random.random() < 0.55
+    local = random.random() < 0.75
     country, loc = (c["country"], c["home"]) if local else random_city(
         wchoice([p for p in TRAVEL_COUNTRIES + FRAUD_IP_COUNTRIES if p[0] != c["country"]]))
     ts = t0
@@ -271,7 +313,7 @@ def stolen_card_in_person(c, t0):
 
 def cnp_stolen_details(c, t0):
     dev = (random.choice(["desktop", "mobile"]), new_device())
-    ip = fraud_ip() if random.random() < 0.6 else (c["country"], jitter(c["home"], 1500))
+    ip = near_or_far(c, 0.30, 200)
     ts = t0
     for _ in range(random.randint(1, 2)):
         cat = wchoice([("electronics", 3), ("retail", 3), ("travel", 2), ("gift_cards", 2),
@@ -308,7 +350,7 @@ def synthetic_account(c):
 
 patterns = [(card_testing, 10), (account_takeover, 10), (stolen_card_in_person, 9),
             (cnp_stolen_details, 9), (low_and_slow, 5)]
-victims = random.sample([c for c in customers if not c.get("synthetic")], 42)
+victims = random.sample([c for c in customers if not c.get("synthetic")], N_VICTIMS)
 for c in victims:
     day = START + timedelta(days=random.randint(0, (END - START).days))
     wchoice(patterns)(c, time_at_hour(day, FRAUD_HOUR_W))
@@ -326,10 +368,33 @@ elif excess < 0:
     print(f"warning: only {len(rows)} rows generated (< {TARGET_ROWS})")
 
 # ---------------------------------------------------------------- derived / velocity features
+def authorize(r):
+    """Simulated bank decision: returns (auth_status, decline_reason).
+    The decision uses only signals the bank can see (CVV, AVS, amount, distance)
+    and never the is_fraud label, so declines do not leak the answer.
+    Both genuine and fraudulent purchases can be declined."""
+    cvv_bad, avs_bad = r["cvv_match"] == "N", r["avs_match"] == "N"
+    if cvv_bad and random.random() < 0.6:
+        return "declined", "cvv_mismatch"
+    if avs_bad and random.random() < 0.2:
+        return "declined", "avs_mismatch"
+    if random.random() < (0.05 if r["amount"] > 300 else 0.015):
+        return "declined", "insufficient_funds"
+    risky = r["distance_from_home_km"] > 1000 or r["failed_attempts_24h"] >= 2
+    if random.random() < (0.07 if risky else 0.004):  # the bank's own fraud rule (it also has false positives)
+        return "declined", "issuer_risk_decline"
+    if random.random() < 0.006:
+        return "declined", "do_not_honor"
+    if random.random() < 0.003:
+        return "declined", "expired_card"
+    return "approved", ""
+
+
 rows.sort(key=lambda r: r["timestamp"])
 history = defaultdict(list)
 seen_devices = defaultdict(set)
 seen_merchants = defaultdict(set)
+last_loc = {}  # each customer's previous transaction location
 for c in customers:  # devices registered before the window count as known
     if not c.get("synthetic"):
         seen_devices[c["id"]].add(c["devices"][0][1])
@@ -341,6 +406,13 @@ for n, r in enumerate(rows, 1):
     r["account_age_days"] = max(0, (ts - c["created"]).days)
     r["distance_from_home_km"] = round(haversine(c["home"], r["_loc"]), 1)
     r["hours_since_last_txn"] = round((ts - prior[-1][0]).total_seconds() / 3600, 3) if prior else ""
+    if prior:  # speed needed to get from the previous location to this one (km/h)
+        hrs = max((ts - prior[-1][0]).total_seconds() / 3600, 1 / 60)  # at least 1 minute, avoids dividing by ~0
+        gap_km = max(haversine(last_loc[c["id"]], r["_loc"]) - 50, 0)  # 50 km tolerance: ignore jitter inside one city
+        r["travel_speed_kmh"] = round(gap_km / hrs, 1)
+    else:
+        r["travel_speed_kmh"] = ""
+    last_loc[c["id"]] = r["_loc"]
     r["txn_count_1h"] = sum(1 for t, _ in prior if ts - t <= timedelta(hours=1))
     r["txn_count_24h"] = sum(1 for t, _ in prior if ts - t <= timedelta(hours=24))
     last30 = [a for t, a in prior if ts - t <= timedelta(days=30)]
@@ -352,15 +424,16 @@ for n, r in enumerate(rows, 1):
         r["is_new_device"] = ""
     r["is_new_merchant"] = int(r["merchant_id"] not in seen_merchants[c["id"]])
     seen_merchants[c["id"]].add(r["merchant_id"])
+    r["auth_status"], r["decline_reason"] = authorize(r)
     r["timestamp"] = ts.strftime("%Y-%m-%d %H:%M:%S")
     prior.append((ts, r["amount"]))
 
 COLUMNS = ["transaction_id", "timestamp", "customer_id", "account_age_days", "home_country",
-           "amount", "merchant_id", "merchant_category", "channel", "card_present", "entry_mode",
+           "amount", "merchant_id", "merchant_category", "mcc", "channel", "card_present", "entry_mode",
            "device_type", "device_id", "is_new_device", "ip_country", "txn_country",
-           "distance_from_home_km", "hours_since_last_txn", "txn_count_1h", "txn_count_24h",
+           "distance_from_home_km", "hours_since_last_txn", "travel_speed_kmh", "txn_count_1h", "txn_count_24h",
            "avg_amount_30d", "is_new_merchant", "cvv_match", "avs_match", "failed_attempts_24h",
-           "is_fraud"]
+           "auth_status", "decline_reason", "is_fraud"]
 with open(OUT, "w", newline="", encoding="utf-8") as f:
     w = csv.DictWriter(f, fieldnames=COLUMNS, extrasaction="ignore")
     w.writeheader()
