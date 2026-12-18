@@ -55,7 +55,7 @@ def train_and_load_data(df):
 
 #Model to use
 def tune_model(X_train, y_train, X_test, y_test):
-    clf = HistGradientBoostingClassifier(categorical_features= "from_dtype")
+    clf = HistGradientBoostingClassifier(categorical_features= "from_dtype", random_state=42) #random_state makes every run give the same result
     clf.fit(X_train, y_train)
     score = clf.score(X_test, y_test)
     return clf, score
